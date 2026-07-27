@@ -34,6 +34,7 @@ class SesionCaptura:
         self._ts_ultimo_concepto: Optional[float] = None
         self._letras: List[str] = []
         self._ts_ultima_letra: Optional[float] = None
+        self._deletreo_manual = False   # True mientras el usuario deletrea con el botón
         self._pendiente: Optional[Dict[str, Any]] = None
 
     def ingerir_frame(self, vector: np.ndarray) -> Optional[Dict[str, Any]]:
@@ -81,6 +82,10 @@ class SesionCaptura:
             return None
 
         # --- Reposo ---
+        # En modo deletreo MANUAL (botón), las pausas entre letras son normales:
+        # no se arma la palabra ni se cierra la oración hasta pulsar "Terminar".
+        if self._deletreo_manual:
+            return None
         # 1) Fin de palabra deletreada (pausa corta): se arma la palabra.
         if self._letras and self._ts_ultima_letra is not None:
             if ahora - self._ts_ultima_letra >= self.deletreo_fin_seg:
@@ -102,7 +107,7 @@ class SesionCaptura:
         palabra = "".join(self._letras)
         self._letras = []
         self._ts_ultima_letra = None
-        self.consolidador.agregar_glosa(palabra, 0.9)
+        self.consolidador.agregar_glosa(palabra, 0.9, deletreada=True)
         self._ts_ultimo_concepto = time.monotonic()
         return palabra
 
@@ -126,8 +131,13 @@ class SesionCaptura:
         modalidad = payload_det["intencion_predominante"]
         finales = list(glosas_finales) if glosas_finales else list(payload_det["glosas"])
 
+        # Marca de deletreo: se conserva para las glosas finales que sigan siendo deletreadas
+        set_deletreadas = set(payload_det.get("deletreadas", []))
+        deletreadas_finales = [g for g in finales if g in set_deletreadas]
+
         payload_final = {
             "status": "ready_to_translate", "modo": "S2N", "glosas": finales,
+            "deletreadas": deletreadas_finales,
             "intencion_predominante": modalidad,
             "metadata_consolidacion": {
                 "total_palabras": len(finales),
@@ -143,6 +153,24 @@ class SesionCaptura:
         self._pendiente = None
         self.estado = ESTADO_REPRODUCIENDO
         return resultado
+
+    def iniciar_deletreo(self) -> None:
+        if self.estado == ESTADO_CAPTURANDO and hasattr(self.interprete, "iniciar_deletreo"):
+            self.interprete.iniciar_deletreo()
+            self._deletreo_manual = True
+
+    def terminar_deletreo(self):
+        """Sale del modo deletreo y arma la palabra acumulada. Devuelve evento glosa o None."""
+        self._deletreo_manual = False
+        if hasattr(self.interprete, "terminar_deletreo"):
+            self.interprete.terminar_deletreo()
+        if self.estado != ESTADO_CAPTURANDO:
+            return None
+        palabra = self._flush_deletreo()
+        if palabra:
+            return {"tipo": "glosa", "glosa": palabra,
+                    "stack": list(self.consolidador.stack_conceptos)}
+        return None
 
     def descartar(self) -> None:
         self._pendiente = None
@@ -164,5 +192,6 @@ class SesionCaptura:
         self._ts_ultimo_concepto = None
         self._letras = []
         self._ts_ultima_letra = None
+        self._deletreo_manual = False
         if hasattr(self.interprete, "reiniciar"):
             self.interprete.reiniciar()

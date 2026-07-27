@@ -32,6 +32,13 @@ class InterpreteSenas(ABC):
     def reiniciar(self) -> None:
         pass
 
+    # Modo deletreo (opción A). El intérprete real los sobrescribe; el falso los ignora.
+    def iniciar_deletreo(self) -> None:
+        pass
+
+    def terminar_deletreo(self) -> None:
+        pass
+
 
 # Guion del falso. Cada oración es una lista de "tokens":
 #   "palabra"            -> seña léxica

@@ -36,6 +36,7 @@ export const CapturadorCamera = ({ socket, sesion, onMensaje }) => {
   const [modo, setModo] = useState('capturando');
   const [conceptos, setConceptos] = useState([]);
   const [letras, setLetras] = useState([]); // deletreo en progreso
+  const [deletreando, setDeletreando] = useState(false);
   const [oracion, setOracion] = useState(null);
   const [items, setItems] = useState([]);
   const [textoFinal, setTextoFinal] = useState('');
@@ -105,8 +106,10 @@ export const CapturadorCamera = ({ socket, sesion, onMensaje }) => {
         if (modoRef.current === 'capturando') { setConceptos(d.stack || []); setLetras([]); }
       } else if (d.status === 'deletreo_parcial') {
         if (modoRef.current === 'capturando') setLetras(d.letras || []);
+      } else if (d.status === 'modo_deletreo') {
+        setDeletreando(d.activo);
       } else if (d.status === 'oracion_lista') {
-        setLetras([]);
+        setLetras([]); setDeletreando(false);
         setOracion({ glosas: d.glosas, modalidad: d.modalidad });
         setModo('confirmando');
         setStatus('✋ Oración lista: ¿es correcta?');
@@ -122,6 +125,7 @@ export const CapturadorCamera = ({ socket, sesion, onMensaje }) => {
         onMensajeRef.current?.({ origen: 'sordo', glosas, texto });
       } else if (d.status === 'listo_para_capturar' || d.status === 'descartada') {
         setConceptos([]); setLetras([]); setOracion(null); setItems([]); setTextoFinal('');
+        setDeletreando(false);
         setModo('capturando');
         setStatus('🟢 Capturando señas...');
       }
@@ -232,7 +236,21 @@ export const CapturadorCamera = ({ socket, sesion, onMensaje }) => {
       <div className="mt-4 w-full rounded-xl bg-slate-900/80 p-4 border border-slate-800 shadow-lg">
         {modo === 'capturando' && (
           <>
-            <span className="text-xs font-bold text-indigo-400 uppercase tracking-wider">Conceptos capturados</span>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-indigo-400 uppercase tracking-wider">Conceptos capturados</span>
+              {!deletreando ? (
+                <button onClick={() => enviar({ tipo: 'control', accion: 'iniciar_deletreo' })}
+                  className="rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1 text-xs font-bold text-white transition-colors">
+                  🔤 Deletrear
+                </button>
+              ) : (
+                <button onClick={() => enviar({ tipo: 'control', accion: 'terminar_deletreo' })}
+                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1 text-xs font-bold text-white transition-colors animate-pulse">
+                  ✓ Terminar deletreo
+                </button>
+              )}
+            </div>
+            {deletreando && <p className="mt-1 text-[11px] text-amber-400">Deletreando… haz las letras una a una y pulsa “Terminar”.</p>}
             <div className="mt-3 flex flex-wrap items-center gap-2 min-h-[6rem]">
               {conceptos.length === 0 && letras.length === 0 && <span className="text-sm text-slate-500 self-center">Esperando señas...</span>}
               {conceptos.map((g, i) => <Tarjeta key={i} glosa={g} size="sm" />)}

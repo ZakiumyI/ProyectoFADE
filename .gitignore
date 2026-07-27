@@ -8,6 +8,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+datasets/
 
 # Base de datos local (¡contiene hashes de contraseñas, NO versionar!)
 *.db

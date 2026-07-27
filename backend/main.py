@@ -22,7 +22,7 @@ from interprete_senas import InterpreteFalso
 from traductor_central import TraductorCentral20
 from modulo_audio_pasarela import ModuloAudioPasarela30
 
-USAR_INTERPRETE_FALSO = True  # cambiar cuando exista el modelo real (Módulo 1.2)
+USAR_INTERPRETE_FALSO = False  # cambiar cuando exista el modelo real (Módulo 1.2)
 
 app = FastAPI()
 app.add_middleware(
@@ -46,7 +46,9 @@ def _startup():
 def crear_interprete():
     if USAR_INTERPRETE_FALSO:
         return InterpreteFalso()
-    raise NotImplementedError("El intérprete real (Módulo 1.2) aún no está implementado.")
+    # Import perezoso: solo carga torch/modelo si de verdad usamos el intérprete real.
+    from interprete_real import InterpreteReal
+    return InterpreteReal()
 
 
 # =====================================================================
@@ -217,6 +219,15 @@ async def websocket_endpoint(websocket: WebSocket):
                 elif accion == "descartar":
                     sesion.descartar()
                     await websocket.send_json({"status": "descartada"})
+                elif accion == "iniciar_deletreo":
+                    sesion.iniciar_deletreo()
+                    await websocket.send_json({"status": "modo_deletreo", "activo": True})
+                elif accion == "terminar_deletreo":
+                    ev = sesion.terminar_deletreo()
+                    if ev:
+                        await websocket.send_json({"status": "glosa_capturada",
+                                                   "glosa": ev["glosa"], "stack": ev["stack"]})
+                    await websocket.send_json({"status": "modo_deletreo", "activo": False})
                 continue
 
             # ---- 3) S2N: frames de MediaPipe (1629 floats) ----

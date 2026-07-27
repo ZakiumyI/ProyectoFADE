@@ -5,6 +5,8 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
 numpy>=1.26
+mediapipe==0.10.14
+opencv-python
 
 # Para fijar versiones exactas de TU máquina, corre con el venv activo:
 #   pip freeze > requirements.txt

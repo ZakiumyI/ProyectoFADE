@@ -58,10 +58,26 @@ FRASES_DEMO = {
 }
 
 
-def _construir_prompt(glosas: List[str], intencion: str) -> str:
+def _construir_prompt(glosas: List[str], intencion: str, deletreadas: List[str] = None) -> str:
     ejemplos = "\n".join(f"Glosas: {g}\nModalidad: {m}\nEspañol: {s}" for g, m, s in EJEMPLOS)
+    nota_deletreo = ""
+    if deletreadas:
+        solo_deletreo = all(g in deletreadas for g in glosas)
+        nota_deletreo = (
+            "\n\nATENCIÓN: estas glosas fueron DELETREADAS letra por letra y pueden venir "
+            "pegadas, incompletas o con errores. Interprétalas como la(s) palabra(s) en español "
+            "que representan, corrigiéndolas y separándolas si hace falta (ej. 'gatonegro' -> "
+            "'gato negro', 'holra' -> 'hola'). NO agregues verbos, artículos ni completes una "
+            "oración que no esté; devuelve solo esa(s) palabra(s) ya corregidas. No inventes.\n"
+            f"Glosas deletreadas: {', '.join(deletreadas)}"
+        )
+        if solo_deletreo:
+            nota_deletreo += (
+                "\nEn este caso TODA la entrada es deletreo: responde únicamente con la palabra "
+                "o palabras corregidas (ej. 'gato negro'), sin ninguna frase alrededor."
+            )
     return (
-        f"{INSTRUCCIONES}\n\nEjemplos:\n{ejemplos}\n\n"
+        f"{INSTRUCCIONES}\n\nEjemplos:\n{ejemplos}{nota_deletreo}\n\n"
         f"Ahora traduce:\nGlosas: {' '.join(glosas)}\nModalidad: {intencion}\nEspañol:"
     )
 
@@ -82,16 +98,18 @@ class TraductorCentral20:
     def __init__(self):
         pass
 
-    async def traducir_senas_a_natural(self, glosas: List[str], intencion: str) -> str:
+    async def traducir_senas_a_natural(self, glosas: List[str], intencion: str,
+                                       deletreadas: List[str] = None) -> str:
         if not glosas:
             return ""
+        deletreadas = deletreadas or []
         clave = tuple(g.lower() for g in glosas)
 
-        if clave in FRASES_DEMO:
+        if clave in FRASES_DEMO and not deletreadas:
             return FRASES_DEMO[clave]
 
         if USAR_LLM:
-            texto = await asyncio.to_thread(self._llm_glosas_a_espanol, list(glosas), intencion)
+            texto = await asyncio.to_thread(self._llm_glosas_a_espanol, list(glosas), intencion, list(deletreadas))
             if texto:
                 return texto
 
@@ -105,10 +123,10 @@ class TraductorCentral20:
             return f"¡{base}!"
         return f"{base}."
 
-    def _llm_glosas_a_espanol(self, glosas: List[str], intencion: str) -> str:
+    def _llm_glosas_a_espanol(self, glosas: List[str], intencion: str, deletreadas: List[str] = None) -> str:
         cuerpo = json.dumps({
             "model": LLM_MODELO,
-            "prompt": _construir_prompt(glosas, intencion),
+            "prompt": _construir_prompt(glosas, intencion, deletreadas or []),
             "stream": False,
             "keep_alive": "10m",          # mantiene el modelo caliente entre oraciones
             "options": {"temperature": 0.3, "num_predict": 80},
@@ -147,6 +165,7 @@ class TraductorCentral20:
             texto = await self.traducir_senas_a_natural(
                 payload_json.get("glosas", []),
                 payload_json.get("intencion_predominante", "enunciativa"),
+                payload_json.get("deletreadas", []),
             )
             return {"status": "translated", "modo": "S2N", "resultado": texto}
         if modo == "N2S":
