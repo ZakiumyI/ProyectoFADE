@@ -1,58 +1,27 @@
 import React, { useState, useEffect, useRef } from 'react';
 
-export function ModuloAudio({ socket }) {
+export function ModuloAudio({ socket, voiceIdInicial }) {
   const [estaGrabando, setEstaGrabando] = useState(false);
   const [textoDetectado, setTextoDetectado] = useState('');
-  const [voiceId, setVoiceId] = useState('Google Español'); 
+  const [voiceId, setVoiceId] = useState(voiceIdInicial || 'Google Español');
   const [voces, setVoces] = useState([]);
   const [recognition, setRecognition] = useState(null);
+  const [glosasLSCh, setGlosasLSCh] = useState([]); // resultado del camino Voz -> LSCh
 
-  const [ultimaOracionBackend, setUltimaOracionBackend] = useState({
-    texto: "Hola, buenos días, ¿en qué te puedo ayudar?",
-    intencion: "enunciativa"
+  const [ultimaOracion, setUltimaOracion] = useState({
+    texto: 'Aquí aparecerá lo que diga la persona sorda.',
+    intencion: 'enunciativa',
   });
 
-  // Usamos una referencia para que el listener del WebSocket siempre tenga acceso a la voz seleccionada actual
+  // Refs para que los listeners del socket siempre lean el valor más reciente
   const voiceIdRef = useRef(voiceId);
+  const vocesRef = useRef(voces);
+  useEffect(() => { voiceIdRef.current = voiceId; }, [voiceId]);
+  useEffect(() => { vocesRef.current = voces; }, [voces]);
+
+  // Inicializar síntesis y reconocimiento de voz
   useEffect(() => {
-    voiceIdRef.current = voiceId;
-  }, [voiceId]);
-
-  // SET DE PRUEBAS AUTOMATIZADAS (Opciones del simulador integrado)
-  const opcionesSimulador = [
-    { label: "❓ Pregunta (TÚ + IR + CASA)", conceptos: ["tú", "ir", "casa"], intencion: "interrogativa" },
-    { label: "⚠️ Orden (SILENCIO + TÚ + ASENTAR)", conceptos: ["silencio", "tú", "asentar"], intencion: "imperativa" },
-    { label: "🎉 Sorpresa (GUSTAR + VER + TÚ)", conceptos: ["gustar", "ver", "tú"], intencion: "exclamativa" },
-    { label: "💬 Declaración (YO + COMER + MANZANA)", conceptos: ["yo", "comer", "manzana"], intencion: "enunciativa" }
-  ];
-
-  // Función para ejecutar la simulación enviando la ráfaga secuencial por el WS
-  const ejecutarSimulacionConceptual = async (conceptos, intencion) => {
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      console.error("El WebSocket está cerrado. No se puede simular.");
-      return;
-    }
-
-    console.log(`\n=== INICIANDO SIMULACIÓN FRONTAL: [${intencion.toUpperCase()}] ===`);
-    
-    for (const concepto of conceptos) {
-      console.log(`-> Simulando Seña: ${concepto.toUpperCase()}`);
-      socket.send(JSON.stringify({ concepto: concepto, confianza: 0.95, intencion: intencion }));
-      await new Promise(resolve => setTimeout(resolve, 300)); // Delay emulando la velocidad humana
-    }
-
-    // Cierre de la oración para obligar al Módulo 1.3 (Consolidador) a procesar
-    console.log("-> Simulando: FINAL_ORACION");
-    socket.send(JSON.stringify({ concepto: "FINAL_ORACION", confianza: 1.0, intencion: intencion }));
-  };
-
-  // Inicializar motores de síntesis y reconocimiento
-  useEffect(() => {
-    const cargarVoces = () => {
-      const listaVoces = window.speechSynthesis.getVoices();
-      setVoces(listaVoces.filter((v) => v.lang.includes('es')));
-    };
-
+    const cargarVoces = () => setVoces(window.speechSynthesis.getVoices().filter((v) => v.lang.includes('es')));
     cargarVoces();
     window.speechSynthesis.onvoiceschanged = cargarVoces;
 
@@ -64,73 +33,66 @@ export function ModuloAudio({ socket }) {
       rec.lang = 'es-CL';
       rec.onstart = () => setEstaGrabando(true);
       rec.onresult = (event) => {
-        const resultadoTexto = event.results[0][0].transcript;
-        setTextoDetectado(resultadoTexto);
+        const txt = event.results[0][0].transcript;
+        setTextoDetectado(txt);
         if (socket && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ modo: "N2S", texto_natural: resultadoTexto }));
+          socket.send(JSON.stringify({ modo: 'N2S', texto_natural: txt }));
         }
       };
       rec.onend = () => setEstaGrabando(false);
       setRecognition(rec);
     }
+    return () => { window.speechSynthesis.onvoiceschanged = null; };
   }, [socket]);
 
-  // Escucha reactiva del WebSocket blindada contra congelamiento de referencias
+  // Escuchar el socket compartido
   useEffect(() => {
     if (!socket) return;
+    const manejar = (event) => {
+      let d;
+      try { d = JSON.parse(event.data); } catch { return; }
 
-    const manejarMensajeBackend = (event) => {
-      try {
-        const datos = JSON.parse(event.data);
-        
-        if (datos.status === "speak" && datos.payload_audio) {
-          const nuevaFrase = datos.payload_audio.texto;
-          const intencion = datos.payload_audio.intencion_aplicada || "enunciativa";
-          
-          console.log("[WS FRONT] Datos frescos del pipeline:", { nuevaFrase, intencion });
+      // Camino S2N: el backend manda la voz sintetizada
+      if (d.status === 'speak' && d.payload_audio) {
+        const texto = d.payload_audio.texto;
+        const intencion = d.payload_audio.intencion_aplicada || 'enunciativa';
+        setUltimaOracion({ texto, intencion });
+        ejecutarSintesisVoz(texto, intencion, voiceIdRef.current);
+      }
 
-          setUltimaOracionBackend({ texto: nuevaFrase, intencion: intencion });
-          
-          // Ejecutamos pasándole dinámicamente la referencia de voz más nueva
-          ejecutarSintesisVoz(nuevaFrase, intencion, voiceIdRef.current);
-        }
-      } catch (err) {
-        console.error("Error procesando mensaje:", err);
+      // Camino N2S: el backend devuelve las glosas en gramática LSCh
+      if (d.status === 'translated' && d.modo === 'N2S') {
+        setGlosasLSCh(d.glosas_resultado || []);
       }
     };
+    socket.addEventListener('message', manejar);
+    return () => socket.removeEventListener('message', manejar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [socket]);
 
-    socket.addEventListener('message', manejarMensajeBackend);
-    return () => socket.removeEventListener('message', manejarMensajeBackend);
-  }, [socket]); // Solo depende del canal físico del socket
-
-  const ejecutarSintesisVoz = (texto, intencion, vozActiva = voiceId) => {
+  const ejecutarSintesisVoz = (texto, intencion, vozActiva = voiceIdRef.current) => {
     if (!texto) return;
+    const tts = window.speechSynthesis;
+    tts.cancel();
 
-    const sintentizador = window.speechSynthesis;
-    sintentizador.cancel(); // Rompe cualquier flujo anterior inmediatamente
+    const u = new SpeechSynthesisUtterance(texto);
+    u.lang = 'es-CL';
+    if (intencion === 'imperativa') { u.rate = 1.25; u.pitch = 0.9; }
+    else if (intencion === 'interrogativa') { u.rate = 1.05; u.pitch = 1.2; }
+    else if (intencion === 'exclamativa') { u.rate = 1.2; u.pitch = 1.25; }
+    else { u.rate = 1.0; u.pitch = 1.0; }
 
-    const enunciado = new SpeechSynthesisUtterance(texto);
-    enunciado.lang = 'es-CL';
+    const v = (vocesRef.current || []).find((x) => x.name === vozActiva);
+    if (v) u.voice = v;
+    tts.speak(u);
+  };
 
-    // Modulación según intenciones lingüísticas calculadas por el Módulo 3.0 Pasarela
-    if (intencion === 'imperativa') {
-      enunciado.rate = 1.25;
-      enunciado.pitch = 0.9;
-    } else if (intencion === 'interrogativa') {
-      enunciado.rate = 1.05;
-      enunciado.pitch = 1.2;
-    } else if (intencion === 'exclamativa') {
-      enunciado.rate = 1.20;
-      enunciado.pitch = 1.25;
-    } else {
-      enunciado.rate = 1.0;
-      enunciado.pitch = 1.0;
+  const cambiarVoz = (nuevaVoz) => {
+    setVoiceId(nuevaVoz);
+    // Persistimos la preferencia en el backend (queda para próximas sesiones)
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ tipo: 'control', accion: 'seleccionar_voz', voice_id: nuevaVoz }));
     }
-
-    const vozSeleccionada = voces.find((v) => v.name === vozActiva);
-    if (vozSeleccionada) enunciado.voice = vozSeleccionada;
-
-    sintentizador.speak(enunciado);
   };
 
   const controlarMicrofono = () => {
@@ -140,27 +102,25 @@ export function ModuloAudio({ socket }) {
 
   return (
     <div className="flex-1 flex flex-col justify-between w-full max-w-xl mx-auto gap-4">
-      
-      {/* SECTOR MICRÓFONO */}
+      {/* MICRÓFONO */}
       <div className="flex-1 flex flex-col items-center justify-center gap-4 py-4 bg-slate-900/10 rounded-2xl border border-slate-800/40 p-4">
         <button
           onClick={controlarMicrofono}
-          className={`h-24 w-24 rounded-full bg-slate-900 border-4 flex items-center justify-center shadow-lg transition-all active:scale-95 group ${
+          className={`h-24 w-24 rounded-full bg-slate-900 border-4 flex items-center justify-center shadow-lg transition-all active:scale-95 ${
             estaGrabando ? 'border-red-500 shadow-red-500/20 animate-pulse' : 'border-cyan-500/30 hover:border-cyan-400'
           }`}
         >
           <span className="text-2xl">{estaGrabando ? '🛑' : '🎙️'}</span>
         </button>
         <p className="text-[11px] font-medium text-slate-400 text-center max-w-xs">
-          {estaGrabando ? "Escuchando voz... Habla ahora" : "Presiona para hablar (Oyente -> Sordo)"}
+          {estaGrabando ? 'Escuchando... habla ahora' : 'Presiona para hablar (Oyente → Sordo)'}
         </p>
 
-        {/* Perfil de Voz */}
         <div className="w-full max-w-xs flex flex-col gap-1">
-          <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Voz del Sistema:</label>
-          <select 
-            value={voiceId} 
-            onChange={(e) => setVoiceId(e.target.value)}
+          <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Voz del sistema</label>
+          <select
+            value={voiceId}
+            onChange={(e) => cambiarVoz(e.target.value)}
             className="w-full bg-slate-900 border border-slate-800 text-slate-400 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none"
           >
             {voces.map((v, i) => <option key={i} value={v.name}>{v.name}</option>)}
@@ -168,42 +128,34 @@ export function ModuloAudio({ socket }) {
         </div>
       </div>
 
-      {/* NUEVO: PANEL SIMULADOR INTERNO (MÓDULO 1.2 OPTIMIZADO) */}
-      <div className="rounded-xl bg-slate-900/60 border border-indigo-500/20 p-4 space-y-2.5">
-        <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block">🧪 Inyector de Señas (Simulador de Pipeline)</span>
-        <div className="grid grid-cols-2 gap-2">
-          {opcionesSimulador.map((opcion, index) => (
-            <button
-              key={index}
-              onClick={() => ejecutarSimulacionConceptual(opcion.conceptos, opcion.intencion)}
-              className="text-left text-xs bg-slate-950 hover:bg-indigo-950/40 border border-slate-800 hover:border-indigo-500/40 rounded-lg p-2.5 transition-colors text-slate-300 font-medium flex flex-col gap-0.5"
-            >
-              <span className="text-slate-100 font-bold">{opcion.label}</span>
-              <span className="text-[10px] text-slate-500 font-mono">[{opcion.conceptos.join(" ➔ ")}]</span>
-            </button>
+      {/* VOZ -> LSCh: lo que dijo el oyente, en gramática de señas */}
+      <div className="rounded-xl bg-slate-900/60 border border-cyan-500/20 p-4">
+        <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider block">Traducción a LSCh (para el avatar)</span>
+        {textoDetectado && <p className="mt-1 text-xs text-slate-500 italic">"{textoDetectado}"</p>}
+        <div className="mt-2 flex flex-wrap gap-2 min-h-[2rem]">
+          {glosasLSCh.length === 0 && <span className="text-sm text-slate-500">Habla para ver las glosas...</span>}
+          {glosasLSCh.map((g, i) => (
+            <span key={i} className="rounded-lg bg-cyan-500/10 border border-cyan-500/30 px-2.5 py-1 text-xs font-semibold text-cyan-300">
+              {g}
+            </span>
           ))}
         </div>
       </div>
 
-      {/* SECTOR INFERIOR: VISUALIZADOR Y REPLAY */}
-      <div className="w-full space-y-3">
-        <div className="rounded-xl bg-slate-900 p-4 border border-slate-800 flex items-center justify-between gap-4 shadow-xl">
-          <div className="flex-1">
-            <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider block">Traducción de Señas (Voz de la IA):</span>
-            <p className="mt-1 text-base font-semibold text-slate-100">
-              "{ultimaOracionBackend.texto}"
-            </p>
-          </div>
-          <button
-            onClick={() => ejecutarSintesisVoz(ultimaOracionBackend.texto, ultimaOracionBackend.intencion)}
-            className="h-11 w-11 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white flex items-center justify-center transition-all shadow-md shadow-indigo-600/10 group"
-            title="Volver a escuchar"
-          >
-            <span className="text-lg group-hover:scale-110 transition-transform">🔊</span>
-          </button>
+      {/* ÚLTIMA ORACIÓN DE LA IA + REPLAY */}
+      <div className="rounded-xl bg-slate-900 p-4 border border-slate-800 flex items-center justify-between gap-4 shadow-xl">
+        <div className="flex-1">
+          <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block">Voz de la IA (última oración)</span>
+          <p className="mt-1 text-base font-semibold text-slate-100">"{ultimaOracion.texto}"</p>
         </div>
+        <button
+          onClick={() => ejecutarSintesisVoz(ultimaOracion.texto, ultimaOracion.intencion, voiceId)}
+          className="h-11 w-11 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white flex items-center justify-center transition-all shadow-md"
+          title="Reproducir de nuevo"
+        >
+          <span className="text-lg">🔊</span>
+        </button>
       </div>
-
     </div>
   );
 }

@@ -1,0 +1,10 @@
+# Dependencias del backend FADE.
+# auth.py NO agrega dependencias: usa solo la librería estándar (sqlite3, hashlib, hmac).
+# uvicorn[standard] incluye el soporte de WebSockets que necesita FastAPI.
+
+fastapi>=0.110
+uvicorn[standard]>=0.29
+numpy>=1.26
+
+# Para fijar versiones exactas de TU máquina, corre con el venv activo:
+#   pip freeze > requirements.txt

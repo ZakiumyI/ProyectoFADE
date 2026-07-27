@@ -1,122 +1,96 @@
+"""
+Módulo 2.0 - Traductor Central.
+
+S2N: glosas (orden LSCh) + modalidad  ->  español natural.
+N2S: español natural                  ->  glosas (orden LSCh).
+
+Sigue siendo heurístico (simulador). Cuando conectes el LLM/intérprete real,
+solo cambia el cuerpo de traducir_senas_a_natural / traducir_natural_a_senas.
+Se ampliaron los casos para cubrir las 8 oraciones del guion del intérprete falso.
+"""
 import asyncio
 from typing import Dict, Any, List
 
+
 class TraductorCentral20:
     def __init__(self):
-        # Aquí se inicializarían los clientes de API o modelos locales (ej. Ollama, OpenAI o Transformers)
         pass
 
     async def traducir_senas_a_natural(self, glosas: List[str], intencion: str) -> str:
-        """
-        Ruta S2N: Toma una lista de glosas y la intención predominante,
-        y usa IA (o reglas de mapeo en este prototipo) para sintetizar una oración fluida.
-        """
         if not glosas:
             return ""
 
-        # Normalizamos a minúsculas para evaluar las reglas del simulador de forma segura
-        glosas_min = [g.lower() for g in glosas]
-        
-        # Simulamos la latencia de red/cómputo mínima de la IA (15ms) de forma asíncrona
-        await asyncio.sleep(0.015)
-        
-        # =====================================================================
-        # ESTRATEGIA DE TRADUCCIÓN HEURÍSTICA (Mapeo de patrones del simulador)
-        # =====================================================================
-        
-        # CASO 1: Opción de prueba - Interrogativa ["tú", "ir", "casa"]
-        if "ir" in glosas_min and "casa" in glosas_min and intencion == "interrogativa":
-            return "¿Vas a ir a tu casa?"
+        g = [x.lower() for x in glosas]
+        await asyncio.sleep(0.015)  # latencia simulada
 
-        # CASO 2: Opción de prueba - Imperativa ["silencio", "tú", "asentar"]
-        elif "silencio" in glosas_min and intencion == "imperativa":
-            return "¡Por favor, guarda silencio y siéntate!"
-
-        # CASO 3: Opción de prueba - Exclamativa / Sorpresa ["gustar", "ver", "tú"]
-        elif "gustar" in glosas_min and "ver" in glosas_min and intencion == "exclamativa":
-            return "¡Qué alegría me da verte!"
-
-        # CASO 4: Opción de prueba - Enunciativa ["yo", "comer", "manzana"]
-        elif "comer" in glosas_min and "manzana" in glosas_min:
+        # --- Casos alineados con el guion del intérprete falso ---
+        if "comer" in g and "manzana" in g:
             return "Yo me estoy comiendo una manzana."
+        if "ir" in g and "casa" in g and intencion == "interrogativa":
+            return "¿Vas a ir a tu casa?"
+        if "silencio" in g and intencion == "imperativa":
+            return "¡Por favor, guarda silencio y siéntate!"
+        if "gustar" in g and "ver" in g and intencion == "exclamativa":
+            return "¡Qué alegría me da verte!"
+        if "quizás" in g and "llover" in g:
+            return "Tal vez mañana llueva."
+        if "ojalá" in g and "aprobar" in g:
+            return "Ojalá apruebes el examen."
+        if "dar" in g and "agua" in g:
+            return "Dame agua, por favor."
+        if "nombre" in g and "cuál" in g:
+            return "¿Cómo te llamas?"
 
-        # =====================================================================
-        # FALLBACK: Lógica genérica de respaldo si entran combinaciones libres
-        # =====================================================================
-        texto_base = " ".join(glosas).capitalize()
-        
+        # --- Fallback genérico según modalidad ---
+        base = " ".join(glosas).capitalize()
         if intencion == "interrogativa":
-            return f"¿{texto_base}?"
-        elif intencion == "imperativa":
-            return f"¡{texto_base.upper()}!"
-        elif intencion == "exclamativa":
-            return f"¡{texto_base}!"
-        else:
-            return f"{texto_base}."
+            return f"¿{base}?"
+        if intencion == "imperativa":
+            return f"¡{base.upper()}!"
+        if intencion == "exclamativa":
+            return f"¡{base}!"
+        return f"{base}."
 
     async def traducir_natural_a_senas(self, texto_natural: str) -> Dict[str, Any]:
-        """
-        Ruta N2S: Toma un texto fluido en español, extrae su intención
-        y lo desglosa en un arreglo de glosas (conceptos) para el avatar 3D.
-        """
         if not texto_natural:
             return {"glosas": [], "intencion": "enunciativa"}
 
-        # Simulamos la latencia del modelo de procesamiento de lenguaje natural (NLP)
         await asyncio.sleep(0.015)
 
-        # --- AQUÍ TU IA FILTRARÁ STOPWORDS Y REORDENARÁ LA SINTAXIS (SOV) ---
-        texto_limpio = texto_natural.lower().replace("?", "").replace("¿", "").replace("!", "").replace("¡", "")
-        palabras = texto_limpio.split()
-        
-        # Filtro rápido de ruido gramatical (artículos/preposiciones) para la muestra
-        stop_words = {"el", "la", "los", "las", "un", "una", "de", "a", "para", "en", "me", "mi"}
-        glosas_extraidas = [p.upper() for p in palabras if p not in stop_words]
+        limpio = texto_natural.lower()
+        for s in "?¿!¡.,;:":
+            limpio = limpio.replace(s, "")
+        palabras = limpio.split()
 
-        # Detección básica de intención por puntuación para el prototipo
+        stop_words = {"el", "la", "los", "las", "un", "una", "unos", "unas",
+                      "de", "a", "para", "en", "me", "mi", "se", "y", "o", "que"}
+        glosas = [p.upper() for p in palabras if p not in stop_words]
+
         intencion = "enunciativa"
         if "?" in texto_natural or "¿" in texto_natural:
             intencion = "interrogativa"
         elif "!" in texto_natural or "¡" in texto_natural:
-            intencion = "imperativa"
+            intencion = "exclamativa"
 
-        return {
-            "glosas": glosas_extraidas,
-            "intencion": intencion
-        }
+        return {"glosas": glosas, "intencion": intencion}
 
     async def procesar_solicitud_traduccion(self, payload_json: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Función principal de enrutamiento optimizada. Lee el JSON de entrada,
-        detecta el modo (S2N o N2S) y ejecuta la función correspondiente.
-        """
         modo = payload_json.get("modo", "S2N")
-        
+
         if modo == "S2N":
-            glosas = payload_json.get("glosas", [])
-            intencion = payload_json.get("intencion_predominante", "enunciativa")
-            
-            # Ejecutamos la traducción asíncrona
-            texto_final = await self.traducir_senas_a_natural(glosas, intencion)
-            
-            return {
-                "status": "translated",
-                "modo": "S2N",
-                "resultado": texto_final
-            }
-            
-        elif modo == "N2S":
-            texto_origen = payload_json.get("texto_natural", "")
-            
-            # Ejecutamos la descomposición asíncrona
-            resultado_senas = await self.traducir_natural_a_senas(texto_origen)
-            
+            texto_final = await self.traducir_senas_a_natural(
+                payload_json.get("glosas", []),
+                payload_json.get("intencion_predominante", "enunciativa"),
+            )
+            return {"status": "translated", "modo": "S2N", "resultado": texto_final}
+
+        if modo == "N2S":
+            res = await self.traducir_natural_a_senas(payload_json.get("texto_natural", ""))
             return {
                 "status": "translated",
                 "modo": "N2S",
-                "glosas_resultado": resultado_senas["glosas"],
-                "intencion_detectada": resultado_senas["intencion"]
+                "glosas_resultado": res["glosas"],
+                "intencion_detectada": res["intencion"],
             }
-            
-        else:
-            return {"status": "error", "message": f"Modo '{modo}' no soportado."}
+
+        return {"status": "error", "message": f"Modo '{modo}' no soportado."}

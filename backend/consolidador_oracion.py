@@ -1,74 +1,53 @@
-from collections import Counter
+"""
+Módulo 1.3 - Consolidador de Oración.
+
+Reescrito: ya NO vota la intención. La modalidad es una propiedad de la oración
+completa y se la entrega el servidor una sola vez al cerrar (viene de
+interprete.evaluar_modalidad sobre todo el segmento). Aquí solo se acumulan las
+glosas confiables, con anti-rebote de repeticiones consecutivas.
+"""
 from typing import Dict, List, Optional, Any
 
+
 class ConsolidadorOracion:
-    def __init__(self, modo_defecto: str = "S2N"):
-        # Almacenamiento en memoria volátil para la oración en progreso
+    def __init__(self, umbral_confianza: float = 0.80):
         self.stack_conceptos: List[str] = []
-        self.historial_intenciones: List[str] = []
-        self.modo_actual: str = modo_defecto # "S2N" (Señas a Texto) o "N2S" (Texto a Señas)
-        
-    def establecer_modo(self, nuevo_modo: str):
-        """Permite cambiar el modo de traducción desde el main.py dinámicamente"""
-        if nuevo_modo in ["S2N", "N2S"]:
-            self.modo_actual = nuevo_modo
-            # Si cambiamos de modo, limpiamos el stack por seguridad
-            self.stack_conceptos.clear()
-            self.historial_intenciones.clear()
+        self.umbral_confianza = umbral_confianza
 
-    def procesar_evento(self, concepto: str, confianza: float, intencion: str, modo: str = "S2N") -> Optional[Dict[str, Any]]:
-        """
-        Recibe las salidas filtradas del Módulo 1.2.
-        """
-        # Actualizar el modo si el frontend lo envía explícitamente en la trama
-        if modo != self.modo_actual:
-            self.establecer_modo(modo)
+    def agregar_glosa(self, glosa: str, confianza: float) -> bool:
+        """Devuelve True si la glosa se agregó al stack (para el streaming en vivo)."""
+        if confianza < self.umbral_confianza:
+            return False
+        # Anti-rebote: ignora la repetición consecutiva del mismo concepto.
+        # NOTA: en LSCh la reduplicación puede ser gramatical (plural/énfasis);
+        # cuando exista el modelo real conviene revisar si querés conservarla.
+        if not self.stack_conceptos or self.stack_conceptos[-1] != glosa:
+            self.stack_conceptos.append(glosa)
+            print(f"[MÓDULO 1.3] Agregado: '{glosa}' | Stack: {self.stack_conceptos}")
+            return True
+        return False
 
-        # SI ESTAMOS EN MODO TEXTO A SEÑAS, EL CONSOLIDADOR DE COORDENADAS NO DEBE TRABAJAR
-        if self.modo_actual == "N2S":
+    def tiene_contenido(self) -> bool:
+        return len(self.stack_conceptos) > 0
+
+    def cerrar_oracion(self, modalidad: str, confianza_modalidad: float) -> Optional[Dict[str, Any]]:
+        if not self.stack_conceptos:
             return None
 
-        # CASO A: Se detecta el final de la oración
-        if concepto in ["FINAL_ORACION", "NADA"] or intencion == "FINAL_ORACION":
-            if len(self.stack_conceptos) > 0:
-                return self._consolidar_y_limpiar()
-            return None
-
-        # CASO B: Recibimos un concepto válido
-        if confianza > 0.80:
-            if len(self.stack_conceptos) == 0 or self.stack_conceptos[-1] != concepto:
-                self.stack_conceptos.append(concepto)
-                self.historial_intenciones.append(intencion)
-                print(f"\n[MÓDULO 1.3] [{self.modo_actual}] Agregado: '{concepto}' | Stack: {self.stack_conceptos}")
-                
-        return None
-
-    def _consolidar_y_limpiar(self) -> Dict[str, Any]:
-        conteo_intenciones = Counter(self.historial_intenciones)
-        
-        if conteo_intenciones:
-            intencion_predominante, votos = conteo_intenciones.most_common(1)[0]
-            confianza_intencion = round(votos / len(self.historial_intenciones), 2)
-        else:
-            intencion_predominante = "enunciativa"
-            confianza_intencion = 1.0
-
-        payload_consolidado = {
+        payload = {
             "status": "ready_to_translate",
-            "modo": self.modo_actual, # Especificamos el modo en la salida
+            "modo": "S2N",
             "glosas": list(self.stack_conceptos),
-            "intencion_predominante": intencion_predominante,
-            "metatada_consolidacion": {
+            "intencion_predominante": modalidad,   # nombre conservado para el Módulo 2.0
+            "metadata_consolidacion": {
                 "total_palabras": len(self.stack_conceptos),
-                "confianza_intencion": confianza_intencion,
-                "modo_operacion": "Sign_to_Natural" if self.modo_actual == "S2N" else "Natural_to_Sign",
-                "distribucion_votos": dict(conteo_intenciones)
-            }
+                "confianza_intencion": round(confianza_modalidad, 2),
+                "modo_operacion": "Sign_to_Natural",
+            },
         }
+        print(f"🚀 [MÓDULO 1.3] Oración cerrada: {self.stack_conceptos} | modalidad={modalidad}")
+        self.reiniciar()
+        return payload
 
-        print(f"\n🚀 [MÓDULO 1.3] ¡Oración cerrada en modo {self.modo_actual}!")
-        
+    def reiniciar(self) -> None:
         self.stack_conceptos.clear()
-        self.historial_intenciones.clear()
-
-        return payload_consolidado
