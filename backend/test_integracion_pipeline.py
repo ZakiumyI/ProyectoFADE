@@ -7,7 +7,7 @@ import time
 import numpy as np
 
 from consolidador_oracion import ConsolidadorOracion
-from interprete_senas import InterpreteFalso, GUION_DEFECTO
+from interprete_senas import InterpreteFalso
 from sesion_captura import SesionCaptura
 from traductor_central import TraductorCentral20
 
@@ -37,12 +37,12 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
 
         payload = self._capturar_hasta_lista(sesion)
         self.assertIsNotNone(payload, "La oración debió cerrar por timeout")
-        self.assertEqual(payload["glosas"], GUION_DEFECTO[0]["glosas"])  # yo/comer/manzana
+        self.assertEqual(payload["glosas"], ["yo", "comer", "manzana"])  # yo/comer/manzana
 
         # Confirmar sin cambios
         res = sesion.confirmar(glosas_finales=None, modificada=False)
         self.assertFalse(res["modificada"])
-        self.assertEqual(res["glosas_finales"], GUION_DEFECTO[0]["glosas"])
+        self.assertEqual(res["glosas_finales"], ["yo", "comer", "manzana"])
         self.assertEqual(res["frames"].shape[1], 1629)  # el segmento va para el feedback
 
         traduccion = await traductor.procesar_solicitud_traduccion(res["payload_final"])
@@ -55,7 +55,7 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         corregidas = ["yo", "comer", "pan"]
         res = sesion.confirmar(glosas_finales=corregidas, modificada=True)
         self.assertTrue(res["modificada"])
-        self.assertEqual(res["glosas_detectadas"], GUION_DEFECTO[0]["glosas"])
+        self.assertEqual(res["glosas_detectadas"], ["yo", "comer", "manzana"])
         self.assertEqual(res["glosas_finales"], corregidas)
         self.assertEqual(res["payload_final"]["glosas"], corregidas)
 
@@ -66,8 +66,8 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         sesion.grabar_nuevo()
         p2 = self._capturar_hasta_lista(sesion)
 
-        self.assertEqual(p1["glosas"], GUION_DEFECTO[0]["glosas"])
-        self.assertEqual(p2["glosas"], GUION_DEFECTO[1]["glosas"])  # avanzó
+        self.assertEqual(p1["glosas"], ["yo", "comer", "manzana"])
+        self.assertEqual(p2["glosas"], ["tú", "ir", "casa"])  # avanzó
 
     async def test_n2s_texto_a_glosas(self):
         traductor = TraductorCentral20()

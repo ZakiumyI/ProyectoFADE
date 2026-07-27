@@ -1,15 +1,81 @@
 """
 Módulo 2.0 - Traductor Central.
 
-S2N: glosas (orden LSCh) + modalidad  ->  español natural.
-N2S: español natural                  ->  glosas (orden LSCh).
+S2N: glosas (orden LSCh) + modalidad -> español natural, vía LLM (Ollama u otro).
+N2S: español -> glosas (orden LSCh).
 
-Sigue siendo heurístico (simulador). Cuando conectes el LLM/intérprete real,
-solo cambia el cuerpo de traducir_senas_a_natural / traducir_natural_a_senas.
-Se ampliaron los casos para cubrir las 8 oraciones del guion del intérprete falso.
+La traducción S2N usa un LLM con un prompt que le da la gramática LSCh, ejemplos
+(few-shot) y la modalidad, para que reordene, conjugue y agregue artículos. Si el
+LLM no está activo o falla, cae a un fallback que al menos respeta las glosas.
+
+Config por variables de entorno:
+    FADE_LLM=1                       activa el LLM
+    FADE_LLM_MODELO=llama3.1         nombre EXACTO de 'ollama list'
+    FADE_LLM_URL=http://localhost:11434/api/generate
+    FADE_LLM_TIMEOUT=120             segundos (la 1ª llamada carga el modelo y tarda)
 """
+import os
+import json
 import asyncio
+import urllib.request
 from typing import Dict, Any, List
+
+USAR_LLM = os.environ.get("FADE_LLM", "0") == "1"
+LLM_URL = os.environ.get("FADE_LLM_URL", "http://localhost:11434/api/generate")
+LLM_MODELO = os.environ.get("FADE_LLM_MODELO", "llama3.1")
+LLM_TIMEOUT = float(os.environ.get("FADE_LLM_TIMEOUT", "120"))
+
+# Instrucciones + ejemplos few-shot que suben mucho la calidad y consistencia.
+INSTRUCCIONES = (
+    "Eres un traductor profesional de Lengua de Señas Chilena (LSCh) a español.\n"
+    "Recibes una secuencia de GLOSAS (palabras en el orden en que se señan) y la MODALIDAD.\n"
+    "La gramática LSCh difiere del español: el orden no es el mismo, no hay artículos ni verbos\n"
+    "conjugados, y los marcadores de tiempo suelen ir al inicio. Debes producir UNA sola oración\n"
+    "en español natural, bien conjugada y con artículos, respetando la modalidad:\n"
+    "- enunciativa: afirmación normal.\n"
+    "- interrogativa: pregunta entre ¿ ?.\n"
+    "- exclamativa: exclamación entre ¡ !.\n"
+    "- imperativa: una orden o petición.\n"
+    "- dubitativa: expresa duda (quizás, tal vez).\n"
+    "- desiderativa: expresa deseo (ojalá, espero que).\n"
+    "Responde SOLO con la oración final: sin comillas, sin explicaciones, sin prefijos."
+)
+
+EJEMPLOS = [
+    ("yo comer manzana", "enunciativa", "Me estoy comiendo una manzana."),
+    ("mañana yo comer manzana", "enunciativa", "Mañana voy a comer una manzana."),
+    ("tú ir casa", "interrogativa", "¿Vas a ir a tu casa?"),
+    ("ojalá tú ir casa", "desiderativa", "Ojalá vayas a tu casa."),
+    ("silencio tú sentar", "imperativa", "¡Guarda silencio y siéntate!"),
+    ("quizás mañana llover", "dubitativa", "Quizás mañana llueva."),
+    ("gustar ver tú", "exclamativa", "¡Qué alegría verte!"),
+]
+
+# Atajos demo (coincidencia EXACTA de toda la secuencia) para no gastar el LLM en la demo base.
+FRASES_DEMO = {
+    ("yo", "comer", "manzana"): "Yo me estoy comiendo una manzana.",
+    ("tú", "ir", "casa"): "¿Vas a ir a tu casa?",
+}
+
+
+def _construir_prompt(glosas: List[str], intencion: str) -> str:
+    ejemplos = "\n".join(f"Glosas: {g}\nModalidad: {m}\nEspañol: {s}" for g, m, s in EJEMPLOS)
+    return (
+        f"{INSTRUCCIONES}\n\nEjemplos:\n{ejemplos}\n\n"
+        f"Ahora traduce:\nGlosas: {' '.join(glosas)}\nModalidad: {intencion}\nEspañol:"
+    )
+
+
+def _limpiar(texto: str) -> str:
+    import re
+    t = (texto or "").strip()
+    # Quita una etiqueta inicial (aunque venga seguida de saltos de línea)
+    t = re.sub(r'^\s*(español|oración|traducción)\s*:\s*', '', t, flags=re.IGNORECASE)
+    for linea in t.splitlines():          # primera línea no vacía
+        if linea.strip():
+            t = linea.strip()
+            break
+    return t.strip('"' + "'«»").strip()
 
 
 class TraductorCentral20:
@@ -19,29 +85,17 @@ class TraductorCentral20:
     async def traducir_senas_a_natural(self, glosas: List[str], intencion: str) -> str:
         if not glosas:
             return ""
+        clave = tuple(g.lower() for g in glosas)
 
-        g = [x.lower() for x in glosas]
-        await asyncio.sleep(0.015)  # latencia simulada
+        if clave in FRASES_DEMO:
+            return FRASES_DEMO[clave]
 
-        # --- Casos alineados con el guion del intérprete falso ---
-        if "comer" in g and "manzana" in g:
-            return "Yo me estoy comiendo una manzana."
-        if "ir" in g and "casa" in g and intencion == "interrogativa":
-            return "¿Vas a ir a tu casa?"
-        if "silencio" in g and intencion == "imperativa":
-            return "¡Por favor, guarda silencio y siéntate!"
-        if "gustar" in g and "ver" in g and intencion == "exclamativa":
-            return "¡Qué alegría me da verte!"
-        if "quizás" in g and "llover" in g:
-            return "Tal vez mañana llueva."
-        if "ojalá" in g and "aprobar" in g:
-            return "Ojalá apruebes el examen."
-        if "dar" in g and "agua" in g:
-            return "Dame agua, por favor."
-        if "nombre" in g and "cuál" in g:
-            return "¿Cómo te llamas?"
+        if USAR_LLM:
+            texto = await asyncio.to_thread(self._llm_glosas_a_espanol, list(glosas), intencion)
+            if texto:
+                return texto
 
-        # --- Fallback genérico según modalidad ---
+        # Fallback (sin LLM): respeta las glosas aunque quede rough.
         base = " ".join(glosas).capitalize()
         if intencion == "interrogativa":
             return f"¿{base}?"
@@ -51,46 +105,52 @@ class TraductorCentral20:
             return f"¡{base}!"
         return f"{base}."
 
+    def _llm_glosas_a_espanol(self, glosas: List[str], intencion: str) -> str:
+        cuerpo = json.dumps({
+            "model": LLM_MODELO,
+            "prompt": _construir_prompt(glosas, intencion),
+            "stream": False,
+            "keep_alive": "10m",          # mantiene el modelo caliente entre oraciones
+            "options": {"temperature": 0.3, "num_predict": 80},
+        }).encode()
+        req = urllib.request.Request(LLM_URL, data=cuerpo,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=LLM_TIMEOUT) as r:
+                data = json.loads(r.read())
+            salida = _limpiar(data.get("response") or "")
+            print(f"[MÓDULO 2.0] LLM ({LLM_MODELO}) {glosas} -> {salida!r}")
+            return salida
+        except Exception as e:
+            print(f"[MÓDULO 2.0] LLM no disponible ({type(e).__name__}: {e}); uso fallback.")
+            return ""
+
     async def traducir_natural_a_senas(self, texto_natural: str) -> Dict[str, Any]:
         if not texto_natural:
             return {"glosas": [], "intencion": "enunciativa"}
-
-        await asyncio.sleep(0.015)
-
         limpio = texto_natural.lower()
         for s in "?¿!¡.,;:":
             limpio = limpio.replace(s, "")
-        palabras = limpio.split()
-
         stop_words = {"el", "la", "los", "las", "un", "una", "unos", "unas",
                       "de", "a", "para", "en", "me", "mi", "se", "y", "o", "que"}
-        glosas = [p.upper() for p in palabras if p not in stop_words]
-
+        glosas = [p.upper() for p in limpio.split() if p not in stop_words]
         intencion = "enunciativa"
         if "?" in texto_natural or "¿" in texto_natural:
             intencion = "interrogativa"
         elif "!" in texto_natural or "¡" in texto_natural:
             intencion = "exclamativa"
-
         return {"glosas": glosas, "intencion": intencion}
 
     async def procesar_solicitud_traduccion(self, payload_json: Dict[str, Any]) -> Dict[str, Any]:
         modo = payload_json.get("modo", "S2N")
-
         if modo == "S2N":
-            texto_final = await self.traducir_senas_a_natural(
+            texto = await self.traducir_senas_a_natural(
                 payload_json.get("glosas", []),
                 payload_json.get("intencion_predominante", "enunciativa"),
             )
-            return {"status": "translated", "modo": "S2N", "resultado": texto_final}
-
+            return {"status": "translated", "modo": "S2N", "resultado": texto}
         if modo == "N2S":
             res = await self.traducir_natural_a_senas(payload_json.get("texto_natural", ""))
-            return {
-                "status": "translated",
-                "modo": "N2S",
-                "glosas_resultado": res["glosas"],
-                "intencion_detectada": res["intencion"],
-            }
-
+            return {"status": "translated", "modo": "N2S",
+                    "glosas_resultado": res["glosas"], "intencion_detectada": res["intencion"]}
         return {"status": "error", "message": f"Modo '{modo}' no soportado."}

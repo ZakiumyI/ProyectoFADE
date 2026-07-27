@@ -5,6 +5,7 @@ import { Perfil } from './components/Perfil';
 import { CapturadorCamera } from './components/CapturadorCamera';
 import { ModuloAudio } from './components/ModuloAudio';
 import { Diccionario } from './components/Diccionario';
+import { Historial } from './components/Historial';
 
 const WS_BASE = 'ws://127.0.0.1:8000/ws/senas';
 
@@ -14,6 +15,15 @@ function cargarSesion() {
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
+  }
+}
+
+function cargarChat() {
+  try {
+    const raw = sessionStorage.getItem('fade_chat');
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
   }
 }
 
@@ -33,9 +43,18 @@ function App() {
   const [fase, setFase] = useState(() => faseInicial(cargarSesion())); // 'login'|'politica'|'perfil'|'sala'
   const [socket, setSocket] = useState(null);
   const [conectado, setConectado] = useState(false);
-  const [pantallaMovil, setPantallaMovil] = useState('camara');
+  const [pantallaMovil, setPantallaMovil] = useState('camara'); // 'camara'|'chat'|'voz'
   const [vista, setVista] = useState('sala'); // 'sala' | 'diccionario'
+  const [mensajes, setMensajes] = useState(cargarChat); // historial de la sesión
   const socketRef = useRef(null);
+
+  // Persistir el chat en sessionStorage: sobrevive un F5, se borra al cerrar la pestaña
+  useEffect(() => {
+    try { sessionStorage.setItem('fade_chat', JSON.stringify(mensajes)); } catch { /* noop */ }
+  }, [mensajes]);
+
+  const agregarMensaje = (m) =>
+    setMensajes((prev) => [...prev, { ...m, id: `${Date.now()}-${Math.random()}`, ts: Date.now() }]);
 
   const onAutenticado = (datos) => {
     localStorage.setItem('fade_sesion', JSON.stringify(datos));
@@ -98,7 +117,7 @@ function App() {
 
   // fase === 'sala'
   return (
-    <div className="flex min-h-screen flex-col bg-slate-950 font-sans text-slate-100">
+    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 font-sans text-slate-100">
       <header className="flex items-center justify-between border-b border-slate-800 bg-slate-900/50 px-6 py-4 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <div className={`h-3 w-3 rounded-full ${conectado ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
@@ -161,29 +180,24 @@ function App() {
         </main>
       ) : (
         <>
-          {/* SELECTOR DE PANTALLA MÓVIL (dentro de la sala) */}
-          <div className="flex border-b border-slate-800 bg-slate-900 md:hidden">
-            <button
-              onClick={() => setPantallaMovil('camara')}
-              className={`flex-1 py-2 text-center text-xs font-bold transition-colors ${pantallaMovil === 'camara' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-800'}`}
-            >
-              🤟 Mi Cámara
-            </button>
-            <button
-              onClick={() => setPantallaMovil('voz')}
-              className={`flex-1 py-2 text-center text-xs font-bold transition-colors ${pantallaMovil === 'voz' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-800'}`}
-            >
-              🎙️ Escuchar
-            </button>
+          {/* SELECTOR MÓVIL DE 3 VÍAS (dentro de la sala) */}
+          <div className="flex border-b border-slate-800 bg-slate-900 lg:hidden">
+            <button onClick={() => setPantallaMovil('camara')} className={`flex-1 py-2 text-center text-xs font-bold transition-colors ${pantallaMovil === 'camara' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>🤟 Sorda</button>
+            <button onClick={() => setPantallaMovil('chat')} className={`flex-1 py-2 text-center text-xs font-bold transition-colors ${pantallaMovil === 'chat' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>💬 Chat</button>
+            <button onClick={() => setPantallaMovil('voz')} className={`flex-1 py-2 text-center text-xs font-bold transition-colors ${pantallaMovil === 'voz' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>🎙️ Oyente</button>
           </div>
 
-          <main className="flex-1 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-800">
-            <section className={`p-6 flex-col justify-center items-center ${pantallaMovil === 'camara' ? 'flex' : 'hidden md:flex'}`}>
-              <CapturadorCamera socket={socket} sesion={sesion} />
+          <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-800 overflow-hidden">
+            <section className={`p-6 overflow-y-auto flex-col items-center ${pantallaMovil === 'camara' ? 'flex' : 'hidden lg:flex'}`}>
+              <CapturadorCamera socket={socket} sesion={sesion} onMensaje={agregarMensaje} />
             </section>
 
-            <section className={`p-6 bg-slate-900/20 flex-col justify-between ${pantallaMovil === 'voz' ? 'flex' : 'hidden md:flex'}`}>
-              <ModuloAudio socket={socket} voiceIdInicial={sesion?.voice_id} />
+            <section className={`p-6 min-h-0 bg-slate-900/30 flex-col ${pantallaMovil === 'chat' ? 'flex' : 'hidden lg:flex'}`}>
+              <Historial mensajes={mensajes} />
+            </section>
+
+            <section className={`p-6 overflow-y-auto bg-slate-900/20 flex-col ${pantallaMovil === 'voz' ? 'flex' : 'hidden lg:flex'}`}>
+              <ModuloAudio socket={socket} onMensaje={agregarMensaje} />
             </section>
           </main>
         </>

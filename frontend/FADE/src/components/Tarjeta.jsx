@@ -51,3 +51,19 @@ export function Tarjeta({ glosa, estado, tachada = false, seleccionada = false, 
     </div>
   );
 }
+
+/*
+ * Tarjeta de LETRA (deletreo). Diseño distinto a la de concepto: ficha cuadrada,
+ * ámbar, con la letra en grande. Deja claro visualmente que es deletreo, no una seña.
+ */
+export function TarjetaLetra({ letra, onClick }) {
+  return (
+    <div
+      onClick={onClick}
+      className={`relative h-14 w-11 shrink-0 rounded-lg border-2 border-amber-400/60 bg-amber-400/10 flex items-center justify-center shadow-md select-none ${onClick ? 'cursor-pointer active:scale-95' : ''}`}
+      title={`letra ${letra}`}
+    >
+      <span className="text-2xl font-black text-amber-300 uppercase">{letra}</span>
+    </div>
+  );
+}

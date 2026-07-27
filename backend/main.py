@@ -211,6 +211,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         texto_traducido_backend=traduccion["resultado"],
                         intencion=res["modalidad"],
                     )
+                    payload_audio["payload_audio"]["glosas"] = res["glosas_finales"]  # para el historial
                     print(f"[MÓDULO 3.0] Despachando -> {payload_audio['payload_audio']['texto']}")
                     await websocket.send_json(payload_audio)
                 elif accion == "descartar":
@@ -228,11 +229,19 @@ async def websocket_endpoint(websocket: WebSocket):
                 continue
 
             if evento_sesion["tipo"] == "glosa":
-                # Concepto recién capturado -> se muestra en vivo en la cámara
+                # Concepto recién capturado (palabra o palabra deletreada ya armada)
                 await websocket.send_json({
                     "status": "glosa_capturada",
                     "glosa": evento_sesion["glosa"],
                     "stack": evento_sesion["stack"],
+                })
+                continue
+
+            if evento_sesion["tipo"] == "letra":
+                # Deletreo en progreso: letras acumuladas hasta ahora
+                await websocket.send_json({
+                    "status": "deletreo_parcial",
+                    "letras": evento_sesion["letras"],
                 })
                 continue
 
